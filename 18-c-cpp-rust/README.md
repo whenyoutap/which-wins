@@ -53,6 +53,9 @@ Rust was faster than C and C++ in 15 of 15 rounds. A follow-up on 28 Nov with cl
 `target-cpu=native` for Rust (the `fast` profile in `binary-trees/rust/Cargo.toml`). C was faster than Rust and C++ in 15 of 15 rounds.
 The speed settings made Rust 11% faster (15 of 15) and did not clearly change C or C++. Peak memory was about 130 MB for every build.
 
+One difference in the code: Rust's `check()` tests both child pointers, C and C++ test the left one and trust the right.
+A Rust version that tests one pointer measured the same (median 4.36 s vs 4.33 s, faster in 3 of 9 interleaved rounds).
+
 ## The rule
 
 Neither language wins everything. On this laptop Rust won the maths task and plain C won the allocation task. Change the task, the compiler,
