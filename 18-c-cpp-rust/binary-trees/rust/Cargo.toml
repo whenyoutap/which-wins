@@ -1,0 +1,12 @@
+[package]
+name = "trees"
+version = "0.1.0"
+edition = "2021"
+
+[profile.release]     # the default "cargo build --release": opt-level 3
+
+[profile.fast]        # every speed setting on: whole-program LTO, one codegen unit, abort on panic
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
