@@ -2,13 +2,15 @@
 # Race C, C++ and Rust (and Go on n-body) on one task, the way the reels did:
 #   ./race.sh nbody          50,000,000 steps of a 5-planet simulation (floating-point maths)
 #   ./race.sh binary-trees   build and free 1,398,096 binary trees, depth 20 (memory allocation)
+#   ./race.sh sort           sort 10,000,000 prices; each program times only its sort (built-in sorts, the same hand-written quicksort
+#                            in all three, and that quicksort in C with the compare called through a function pointer)
 # Builds every version, checks they all print the same output, then runs ROUNDS rounds (default 15) in rotating order,
 # each run pinned to one CPU core (CORE, default 2) with taskset, and prints the median, fastest and slowest time of each build.
 # Needs: gcc, g++, cargo (rustup), and optionally clang/clang++ (with ld.lld for the LTO builds) and go.
 # Leave the machine idle while it runs: other work changes the times, not usually the winner.
 set -euo pipefail
 cd "$(dirname "$0")"
-TASK=${1:?usage: ./race.sh nbody|binary-trees}; ROUNDS=${ROUNDS:-15}; CORE=${CORE:-2}
+TASK=${1:?usage: ./race.sh nbody|binary-trees|sort}; ROUNDS=${ROUNDS:-15}; CORE=${CORE:-2}
 OUT=$PWD/out/$TASK; mkdir -p "$OUT"; declare -A CMD
 
 case $TASK in
@@ -36,18 +38,29 @@ case $TASK in
         clang++ -O3 -march=native -flto -fuse-ld=lld -o "$OUT/cpp-clang-fast" trees.cpp; CMD[cpp-clang-fast]="clang++ -O3 -march=native -flto -fuse-ld=lld"
       fi
     fi ;;
-  *) echo "unknown task: $TASK (nbody or binary-trees)"; exit 1 ;;
+  sort)
+    ARG=${N:-10000000}; cd sort
+    gcc -O3 -o "$OUT/c-qsort" sort.c;                         CMD[c-qsort]="gcc -O3, qsort()"
+    gcc -O3 -o "$OUT/c-handwritten" sort_inline.c;            CMD[c-handwritten]="gcc -O3, hand-written quicksort"
+    gcc -O3 -o "$OUT/c-handwritten-fnptr" sort_fnptr.c;       CMD[c-handwritten-fnptr]="gcc -O3, same quicksort, compare through a function pointer"
+    gcc -O3 -o "$OUT/c-handwritten-noipa" sort_inline_noipa.c; CMD[c-handwritten-noipa]="gcc -O3, same quicksort, compare inline (same noipa attributes as the pointer build)"
+    g++ -O3 -o "$OUT/cpp-std-sort" sort.cpp;                  CMD[cpp-std-sort]="g++ -O3, std::sort"
+    g++ -O3 -o "$OUT/cpp-handwritten" sort_handwritten.cpp;   CMD[cpp-handwritten]="g++ -O3, hand-written quicksort"
+    (cd rust && CARGO_TARGET_DIR="$OUT/target" cargo build --release -q --bins) && cp "$OUT/target/release/sort" "$OUT/rust-sort-unstable" && cp "$OUT/target/release/handwritten" "$OUT/rust-handwritten"
+    CMD[rust-sort-unstable]="cargo build --release, sort_unstable()"; CMD[rust-handwritten]="cargo build --release, hand-written quicksort" ;;
+  *) echo "unknown task: $TASK (nbody, binary-trees or sort)"; exit 1 ;;
 esac
 
-BUILDS=($(printf '%s\n' "${!CMD[@]}" | sort)); REF=$("$OUT/c-gcc" "$ARG" | md5sum)
-for b in "${BUILDS[@]}"; do [ "$("$OUT/$b" "$ARG" | md5sum)" == "$REF" ] || { echo "output differs: $b"; exit 1; }; done
-echo "all ${#BUILDS[@]} builds print the same output:"; "$OUT/c-gcc" "$ARG" | tail -2
+BUILDS=($(printf '%s\n' "${!CMD[@]}" | sort)); REF=$("$OUT/${BUILDS[0]}" "$ARG" 2>/dev/null | md5sum)
+for b in "${BUILDS[@]}"; do [ "$("$OUT/$b" "$ARG" 2>/dev/null | md5sum)" == "$REF" ] || { echo "output differs: $b"; exit 1; }; done
+echo "all ${#BUILDS[@]} builds print the same output:"; "$OUT/${BUILDS[0]}" "$ARG" 2>/dev/null | tail -2
 
 : > "$OUT/times.tsv"; n=${#BUILDS[@]}
 for k in $(seq 0 $((ROUNDS - 1))); do
   for j in $(seq 0 $((n - 1))); do b=${BUILDS[$(( (k + j) % n ))]}
-    s=$(date +%s.%N); taskset -c "$CORE" "$OUT/$b" "$ARG" > /dev/null; e=$(date +%s.%N)
-    printf '%s\t%s\n' "$b" "$(echo "$e - $s" | bc)" >> "$OUT/times.tsv"
+    if [ "$TASK" = sort ]; then t=$(taskset -c "$CORE" "$OUT/$b" "$ARG" 2>&1 > /dev/null | awk '/^sort/ {print $2}')
+    else s=$(date +%s.%N); taskset -c "$CORE" "$OUT/$b" "$ARG" > /dev/null; e=$(date +%s.%N); t=$(echo "$e - $s" | bc); fi
+    printf '%s\t%s\n' "$b" "$t" >> "$OUT/times.tsv"
   done; printf '.'
 done; echo
 

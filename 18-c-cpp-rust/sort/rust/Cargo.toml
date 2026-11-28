@@ -1,0 +1,7 @@
+[package]
+name = "sort"
+default-run = "sort"
+version = "0.1.0"
+edition = "2021"
+
+[profile.release]     # the default "cargo build --release": opt-level 3
